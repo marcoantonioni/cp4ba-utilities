@@ -2,7 +2,7 @@
 
 Utilities for IBM Cloud Pak® for Business Automation
 
-<i>Last update: 2026-08-26</i>
+<i>Last update: 2026-12-24</i>
 
 
 1. cp4ba-remove-namespace.sh

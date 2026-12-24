@@ -198,11 +198,15 @@ cloneSecretToTarget() {
     oc delete secret -n ${_TARGET_NAMESPACE} ${_TARGET_NEW_SECRET_NAME} 2>/dev/null 1>/dev/null
   fi
 
-  oc -n ${_TARGET_NAMESPACE} create secret generic ${_TARGET_NEW_SECRET_NAME} \
-    --from-file=tls.crt=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.crt \
-    --from-file=tls.key=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.key \
-    --from-file=ca.crt=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-ca.crt \
-    --dry-run=client -o yaml | oc apply -f - 2>/dev/null 1>/dev/null
+   oc -n ${_TARGET_NAMESPACE} create secret generic ${_TARGET_NEW_SECRET_NAME} \
+     --from-file=tls.crt=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.crt \
+     --from-file=tls.key=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.key \
+     --from-file=ca.crt=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-ca.crt \
+     --dry-run=client -o yaml | oc apply -f - 2>/dev/null 1>/dev/null
+#  oc -n ${_TARGET_NAMESPACE} create secret tls ${_TARGET_NEW_SECRET_NAME} \
+#    --cert=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.crt \
+#    --key=${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.key \
+#    --dry-run=client -o yaml | oc apply -f - 2>/dev/null 1>/dev/null
 
   _ISSUER=$(openssl x509 -text -noout -in ${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.crt | grep "Issuer:" | sed 's/^[ \t]*Issuer: //g')
   _SUBJECT=$(openssl x509 -text -noout -in ${_INST_TMP_FOLDER}/cp4ba-ep-${_RND_}-cert-tls.crt | grep "Subject:" | sed 's/^[ \t]*Subject: //g')
@@ -318,6 +322,10 @@ configureZenCertificate () {
 }
 
 log_msg "=============================================================="
+log_error "DEPRECATED !"
+log_info "Use cp4ba-tls-full-chain-update-ep.sh"
+exit 1
+
 setTemporaryFolder
 configureZenCertificate
 exit 0
