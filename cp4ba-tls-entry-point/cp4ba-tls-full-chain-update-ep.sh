@@ -11,12 +11,13 @@ _CLR_NC="\033[0m"
 
 _ECHO=0
 _TARGET_NAMESPACE=""
-_TARGET_ZEN_SERVICE_NAME="iaf-zen-cpdservice"
-_TARGET_NEW_SECRET_NAME=""
+_TARGET_ZEN_SERVICE_NAME="${CP4BA_INST_ZS_NAME:-iaf-zen-cpdservice}"
+_TARGET_NEW_SECRET_NAME="${CP4BA_INST_ZS_TARGET_SECRET:-my-letsencrypt}"
 _SOURCE_SECRET_NAME=""
 _SOURCE_SECRET_NAMESPACE=""
 _TMP_CERT_FOLDER=""
 _DEFAULT_CERT_NAME=""
+
 
 #----------------------------------------------------
 _SCRIPT_PATH="${BASH_SOURCE}"
@@ -97,6 +98,7 @@ usage () {
     -k source-secret-namespace
     -x no-wait-after-update
     -w wait-progress
+    -u force-update
     ${_CLR_NC}"
 }
 
@@ -107,10 +109,12 @@ _EXIST_TARGET_SECRET=0
 _EXIST_TARGET_ZEN_SERVICE=0
 _WAIT_PROGRESS=false
 _NO_WAIT_PROGRESS=false
+_FORCE_UPDATE=false
+_USE_WORKAROUND=false
 
 #--------------------------------------------------------
 # read command line params
-while getopts n:z:s:f:k:wx flag
+while getopts n:z:s:f:k:wxur flag
 do
     case "${flag}" in
         n) _TARGET_NAMESPACE=${OPTARG};;
@@ -120,11 +124,10 @@ do
         k) _SOURCE_SECRET_NAMESPACE=${OPTARG};;
         w) _WAIT_PROGRESS=true;;
         x) _NO_WAIT_PROGRESS=true;;
+        u) _FORCE_UPDATE=true;;
+        r) _USE_WORKAROUND=true;;
     esac
 done
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +179,7 @@ retrieveTlsCertAndKey() {
     log_error "No PEM certificates found in decoded tls.crt"
     exit 1
   fi
-  log_info "Certificate blocks in chain '${_CLR_YELLOW}${cert_count}${_CLR_GREEN}'"
+  log_info "Certificate blocks in chain.pem '${_CLR_YELLOW}${cert_count}${_CLR_GREEN}'"
 
   # Re-encode only the certificate blocks (strips any non-PEM noise, normalises line endings)
   # Equivalent to Ansible's regex_findall + join + b64encode
@@ -387,16 +390,16 @@ retrieveCABundle() {
 
   # Final ca.crt = chain.pem (server certs) + ALL walked CA certs
   # Produces the full 4-level structure:
-  #   chain.pem    : Cert 1 (leaf) + Cert 2 (Intermediate 1 — from ingress secret)
-  #   extra_certs  : Cert 3 (Intermediate 2 — from system bundle, walk step 1)
-  #                + Cert 4 (Root CA         — from system bundle, walk step 2)
+  #   chain.pem    : Cert 1 (leaf) + Cert 2 (Intermediate 1 - from ingress secret)
+  #   extra_certs  : Cert 3 (Intermediate 2 - from system bundle, walk step 1)
+  #                + Cert 4 (Root CA         - from system bundle, walk step 2)
   local combined
 
   combined=$(cat "${_TMP_CERT_FOLDER}/chain.pem"; printf '%s' "${extra_certs_pem}")
   echo "${combined}" | tr -d '\r' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | sed '/^$/d' > "${_TMP_CERT_FOLDER}/ca-bundle.crt"
 
   CA_CRT_B64=$(printf '%s\r\n' "${combined}" | base64 | tr -d '\n')
-  log_info "CA bundle built via full chain-walk (Path B) — 4-level structure confirmed"
+  log_info "CA bundle built via full chain-walk (Path B), 4-level structure confirmed"
 }
 
 
@@ -483,7 +486,7 @@ verifyChainWithOpenssl() {
   if [[ $? -eq 0 ]]; then
     log_info "Openssl verifcation passed"
   else
-    # Non-zero exit — but print the message and decide severity
+    # Non-zero exit - but print the message and decide severity
     if echo "${verify_out}" | grep -q "OK"; then
       log_info "Openssl verifcation passed"
     else
@@ -507,6 +510,24 @@ buildTlsSecretYaml() {
   TLS_KEY_B64_STRIPPED=$(cat ${_TMP_CERT_FOLDER}/key.pem | base64 | tr -d '\n')
   TLS_CRT_B64_STRIPPED=$(cat ${_TMP_CERT_FOLDER}/chain.pem | base64 | tr -d '\n')
   CA_CRT_B64_STRIPPED=$(cat ${_TMP_CERT_FOLDER}/ca-bundle.crt | base64 | tr -d '\n')
+
+  _NUM_RET_CARRIAGE=$(echo $TLS_KEY_B64_STRIPPED | awk -e '/\r/,/\r/!d' | wc -l)
+  if [[ $_NUM_RET_CARRIAGE -gt 0 ]]; then
+    log_error "Line feed (^M or \\r) character found in pem certificate ${_TMP_CERT_FOLDER}/key.pem"
+    exit 1    
+  fi
+
+  _NUM_RET_CARRIAGE=$(echo $TLS_CRT_B64_STRIPPED | awk -e '/\r/,/\r/!d' | wc -l)
+  if [[ $_NUM_RET_CARRIAGE -gt 0 ]]; then
+    log_error "Line feed (^M or \\r) character found in pem certificate ${_TMP_CERT_FOLDER}/chain.pem"
+    exit 1    
+  fi
+
+  _NUM_RET_CARRIAGE=$(echo $CA_CRT_B64_STRIPPED | awk -e '/\r/,/\r/!d' | wc -l)
+  if [[ $_NUM_RET_CARRIAGE -gt 0 ]]; then
+    log_error "Line feed (^M or \\r) character found in pem certificate ${_TMP_CERT_FOLDER}/ca-bundle.pem"
+    exit 1    
+  fi
 
 cat > "${_TMP_CERT_FOLDER}/zen-tls-secret.yaml" <<EOF
 kind: Secret
@@ -543,7 +564,7 @@ patchZenservice() {
   patch='{"spec":{"zenCustomRoute":{"route_secret":"'${_routeSecretName}'"}}}'
   oc patch zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
 
-  timestamp=$(date '+%Y-%m-%dT%H:%M:%S%z')
+  timestamp=$(TZ=UTC date '+%Y-%m-%dT%H:%M:%S%z')
   patch='{"spec":{"lastForcedPatchTime":"'${timestamp}'"}}'
   oc patch zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
 }
@@ -552,30 +573,27 @@ patchZenservice() {
 waitForRouteCertUpdate() {
   local _routeSecretName=$1
   local _namespace=$2
-  log_info "Waiting for Route/cpd certificate to be updated..."
+
+  log_info "Awaiting application of the certificate '${_CLR_YELLOW}${_routeSecretName}${_CLR_GREEN}' to the route '${_CLR_YELLOW}cpd${_CLR_GREEN}'"
 
   # Get the expected cert (decoded from secret)
   local expected_cert
   expected_cert=$(oc get secret ${_routeSecretName} -n "${_namespace}" -o jsonpath='{.data.tls\.crt}' | base64 -d | tr -d '\r' | sed 's/[[:space:]]*$//')
 
-  local retries=90
-  local delay=60
+  local retries=300
+  local delay=2
   local attempt=0
 
   while [[ ${attempt} -lt ${retries} ]]; do
       (( attempt++ )) || true
-      #log "  Poll ${attempt}/${retries} — checking Route/cpd certificate..."
-
       local route_cert
       route_cert=$(oc get route cpd -n "${_namespace}" -o jsonpath='{.spec.tls.certificate}' 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//' || true)
 
       if [[ "${route_cert}" = "${expected_cert}" ]]; then
-        log_info "Route/cpd certificate updated successfully after ${attempt} poll(s)"
+        log_info "Certificate '${_CLR_YELLOW}${_routeSecretName}${_CLR_GREEN}' applied successfully to route '${_CLR_YELLOW}cpd${_CLR_GREEN}'"
         return
       fi
 
-      #log "  Not yet updated — sleeping ${delay}s..."
-      echo -n "."
       sleep "${delay}"
   done
 
@@ -630,7 +648,7 @@ verifyOperatorScriptForWorkaround() {
 
   _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
 
-  oc cp -n ${_ns} ${_ZENOPPOD}:/usr/local/bin/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-test.sh 2>/dev/null 1>/dev/null
+  oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-test.sh 2>/dev/null 1>/dev/null
   _WRONG_LINE=$(cat ${_TMP_CERT_FOLDER}/create_route-test.sh | grep 'ROUTE_NAME=${NAMESPACE}-cpd')
   if [[ ! -z "${_WRONG_LINE}" ]]; then
     log_warning "Ansible operator script contains bugs: ${_WRONG_LINE}"
@@ -643,11 +661,12 @@ verifyOperatorScriptForWorkaround() {
 # ---------------------------------------------------------------------------
 workaroundZenOperator() {
 
+  log_warning "Use workaround for Zen operator (https://www.ibm.com/support/pages/node/7302667)"
   _ns=$1
 
   _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
 
-  oc cp -n ${_ns} ${_ZENOPPOD}:/usr/local/bin/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-old.sh 2>/dev/null 1>/dev/null
+  oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-old.sh 2>/dev/null 1>/dev/null
   cat ${_TMP_CERT_FOLDER}/create_route-old.sh | sed 's/ROUTE_NAME=${NAMESPACE}-cpd/ROUTE_NAME=cpd/g' > ${_TMP_CERT_FOLDER}/create_route-1.sh
 
   cat ${_TMP_CERT_FOLDER}/create_route-1.sh | sed 's/exit 0/# exit 0/g' > ${_TMP_CERT_FOLDER}/create_route-2.sh
@@ -657,8 +676,6 @@ workaroundZenOperator() {
   cat ${_TMP_CERT_FOLDER}/create_route-3.sh | sed 's/waitfordeploy "zen-core" "$namespace"/waitfordeploy "zen-core" "$NAMESPACE"/g' > ${_TMP_CERT_FOLDER}/create_route-4.sh
 
   cat ${_TMP_CERT_FOLDER}/create_route-4.sh | sed 's/no change to route type or url prefix, skip pod restart/WORKAROUND, original code create_route.sh patched to FORCE zen-core and ibm-nginx pods to restart/g' > ${_TMP_CERT_FOLDER}/create_route.sh
-
-  # cat ${_TMP_CERT_FOLDER}/create_route.sh
 
   oc cp -n ${_ns} ${_TMP_CERT_FOLDER}/create_route.sh ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
 
@@ -686,7 +703,7 @@ createTemporaryFolder() {
 # ---------------------------------------------------------------------------
 removeTemporaryFolder() {
   if [[ ! -z "${_TMP_CERT_FOLDER}" && -d "${_TMP_CERT_FOLDER}" ]]; then
-    rm -fr "${_TMP_CERT_FOLDER}"
+    # rm -fr "${_TMP_CERT_FOLDER}"
     log_info "Removed folder '${_TMP_CERT_FOLDER}'"
     _TMP_CERT_FOLDER=""
   fi
@@ -707,14 +724,70 @@ checkPrerequisites() {
   fi
 }
 
+# ---------------------------------------------------------------------------
 onExit () {
   removeTemporaryFolder
+}
+
+# ---------------------------------------------------------------------------
+namespaceExist () {
+# ns name: $1
+  if [ $(oc get ns $1 2>/dev/null | grep $1 2>/dev/null | wc -l 2>/dev/null ) -lt 1 ];
+  then
+      return 0
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+verifyMandatoryParams() {
+  if [[ -z "${_TARGET_NAMESPACE}" ]] || [[ -z "${_TARGET_ZEN_SERVICE_NAME}" ]] || [[ -z "${_TARGET_NEW_SECRET_NAME}" ]]; then
+    log_error "Mandatory parameters not set"
+    usage
+    exit 1
+  fi
+  namespaceExist "${_TARGET_NAMESPACE}"
+  if [[ $? -eq 0 ]]; then
+    log_error "Namespace '${_TARGET_NAMESPACE}' doesn't exists."
+    exit 1
+  fi
+
+}
+
+# ---------------------------------------------------------------------------
+showActualZenConfiguration() {
+  _phase=$1
+  log_info "$_phase Zen configuration"
+
+  _SPEC=$(oc get zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" -o json | jq .spec)
+  lastPatched=$(echo "${_SPEC}" | jq .lastForcedPatchTime | sed 's/"//g')
+  if [[ ! -z "${lastPatched}" ]]; then
+    log_info "  Last time patched: ${_CLR_YELLOW}${lastPatched}${_CLR_GREEN}"
+  fi
+
+  _ZCR=$(echo "${_SPEC}" | jq .zenCustomRoute)
+  routeHost=$(echo "${_ZCR}" | jq .route_host | sed 's/"//g')
+  routeSecret=$(echo "${_ZCR}" | jq .route_secret | sed 's/"//g')
+  routeReencrypt=$(echo "${_ZCR}" | jq .route_reencrypt | sed 's/"//g')
+  routeCA=$(echo "${_ZCR}" | jq .route_ca | sed 's/"//g')
+  routeCert=$(echo "${_ZCR}" | jq .route_cert | sed 's/"//g')
+  routeKey=$(echo "${_ZCR}" | jq .route_key | sed 's/"//g')
+
+  useCAEmbeddedInCR=$([ ${#routeCA} -gt 0 ] && echo "true" || echo "false")
+  useCertEmbeddedInCR=$([ ${#routeCert} -gt 0 ] && echo "true" || echo "false")
+  useKeyEmbeddedInCR=$([ ${#routeKey} -gt 0 ] && echo "true" || echo "false")
+
+  log_info "  Host: ${_CLR_YELLOW}${routeHost}${_CLR_GREEN}"
+  log_info "  Secret: ${_CLR_YELLOW}${routeSecret}${_CLR_GREEN}"
+  log_info "  Reencrypt: ${_CLR_YELLOW}${routeReencrypt}${_CLR_GREEN}"
+  log_info "  Use embedded cert [CA=${_CLR_YELLOW}${useCAEmbeddedInCR}, Cert=${_CLR_YELLOW}${useCertEmbeddedInCR}, Key=${_CLR_YELLOW}${useKeyEmbeddedInCR}${_CLR_GREEN}]"
 }
 
 # ---------------------------------------------------------------------------
 configureZenCertificate() {
   local _secret="${_TARGET_NEW_SECRET_NAME}"
   local _ns="${_TARGET_NAMESPACE}"
+  showActualZenConfiguration "Current"
   createTemporaryFolder
   checkPrerequisites  
   getIngressCertificateName
@@ -724,13 +797,18 @@ configureZenCertificate() {
   buildTlsSecretYaml "${_secret}" "${_ns}"
   applyTlsRecret "${_secret}" "${_ns}"
   patchZenservice "${_secret}" "${_ns}"
+  showActualZenConfiguration "Updated"
 
-  verifyOperatorScriptForWorkaround "${_ns}"
-  if [[ $? -eq 1 ]]; then
-    # update patched script 'create_route.sh' (do not restart the pod)
-    workaroundZenOperator "${_ns}"
-  else
-    forceOperators "${_ns}"
+  if [[ "${CP4BA_INST_ZS_USE_WORKAROUND}" = "true" || "${_USE_WORKAROUND}" = "true" ]]; then
+    # Cloud Pak Installation: create_route.sh Fails with Non-Zero Return Code
+    # https://www.ibm.com/support/pages/node/7302667
+    verifyOperatorScriptForWorkaround "${_ns}"
+    if [[ $? -eq 1 ]]; then
+      # update patched script 'create_route.sh' (do not restart the pod)
+      workaroundZenOperator "${_ns}"
+    else
+      forceOperators "${_ns}"
+    fi
   fi
 
   if [[ "${_NO_WAIT_PROGRESS}" = "false" ]]; then
@@ -742,7 +820,12 @@ configureZenCertificate() {
 }
 
 log_msg "=============================================================="
-trap 'onExit' EXIT
-setTemporaryFolder
-configureZenCertificate
+if [[ "${CP4BA_INST_ZS_CONFIGURE}" = "true" || "${_FORCE_UPDATE}" = "true" ]]; then
+  verifyMandatoryParams
+  trap 'onExit' EXIT
+  setTemporaryFolder
+  configureZenCertificate
+else
+  log_warning "Set CP4BA_INST_ZS_CONFIGURE=true or use -u to force update"
+fi
 exit 0
