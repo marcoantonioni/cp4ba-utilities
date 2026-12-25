@@ -703,7 +703,7 @@ createTemporaryFolder() {
 # ---------------------------------------------------------------------------
 removeTemporaryFolder() {
   if [[ ! -z "${_TMP_CERT_FOLDER}" && -d "${_TMP_CERT_FOLDER}" ]]; then
-    # rm -fr "${_TMP_CERT_FOLDER}"
+    rm -fr "${_TMP_CERT_FOLDER}"
     log_info "Removed folder '${_TMP_CERT_FOLDER}'"
     _TMP_CERT_FOLDER=""
   fi
