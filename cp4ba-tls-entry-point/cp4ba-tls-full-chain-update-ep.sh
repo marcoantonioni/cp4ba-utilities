@@ -562,11 +562,11 @@ patchZenservice() {
 
   local patch
   patch='{"spec":{"zenCustomRoute":{"route_secret":"'${_routeSecretName}'"}}}'
-  oc patch zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
+  oc patch zenservices.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
 
   timestamp=$(TZ=UTC date '+%Y-%m-%dT%H:%M:%S%z')
   patch='{"spec":{"lastForcedPatchTime":"'${timestamp}'"}}'
-  oc patch zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
+  oc patch zenservices.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" --type merge -p "${patch}" 2>/dev/null 1>/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -756,10 +756,11 @@ verifyMandatoryParams() {
 
 # ---------------------------------------------------------------------------
 showActualZenConfiguration() {
-  _phase=$1
+  _namespace=$1
+  _phase=$2
   log_info "$_phase Zen configuration"
 
-  _SPEC=$(oc get zenservice.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" -o json | jq .spec)
+  _SPEC=$(oc get zenservices.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" -o json | jq .spec)
   lastPatched=$(echo "${_SPEC}" | jq .lastForcedPatchTime | sed 's/"//g')
   if [[ ! -z "${lastPatched}" ]]; then
     log_info "  Last time patched: ${_CLR_YELLOW}${lastPatched}${_CLR_GREEN}"
@@ -787,7 +788,7 @@ showActualZenConfiguration() {
 configureZenCertificate() {
   local _secret="${_TARGET_NEW_SECRET_NAME}"
   local _ns="${_TARGET_NAMESPACE}"
-  showActualZenConfiguration "Current"
+  showActualZenConfiguration "${_ns}" "Current"
   createTemporaryFolder
   checkPrerequisites  
   getIngressCertificateName
@@ -797,7 +798,7 @@ configureZenCertificate() {
   buildTlsSecretYaml "${_secret}" "${_ns}"
   applyTlsRecret "${_secret}" "${_ns}"
   patchZenservice "${_secret}" "${_ns}"
-  showActualZenConfiguration "Updated"
+  showActualZenConfiguration "${_ns}" "Updated"
 
   if [[ "${CP4BA_INST_ZS_USE_WORKAROUND}" = "true" || "${_USE_WORKAROUND}" = "true" ]]; then
     # Cloud Pak Installation: create_route.sh Fails with Non-Zero Return Code
