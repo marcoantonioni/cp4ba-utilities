@@ -660,7 +660,7 @@ verifyOperatorScriptForWorkaround() {
   if [[ ! -z "${_ZEN_CURR_VER}" ]]; then
     _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
 
-    log_info "Verify source code for /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh"
+    log_info "Verify operator source code for version '${_ZEN_CURR_VER}'"
     oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-test.sh 2>/dev/null 1>/dev/null
     _WRONG_LINE=$(cat ${_TMP_CERT_FOLDER}/create_route-test.sh | grep 'ROUTE_NAME=${NAMESPACE}-cpd')
     if [[ ! -z "${_WRONG_LINE}" ]]; then
@@ -705,12 +705,12 @@ workaroundZenOperator() {
 }
 
 # ---------------------------------------------------------------------------
-forceOperators() {
-  for label in "name=ibm-zen-operator" "name=ibm-cp4a-operator"; do
-    log_info "Deleting pods with label '${_CLR_YELLOW}${label}${_CLR_GREEN}'"
-    oc delete pod -n "${CP4BA_NAMESPACE}" -l "${label}" --ignore-not-found=true 2>/dev/null 1>/dev/null
-  done
-}
+# forceOperators() {
+#   for label in "name=ibm-zen-operator" "name=ibm-cp4a-operator"; do
+#     log_info "Deleting pods with label '${_CLR_YELLOW}${label}${_CLR_GREEN}'"
+#     oc delete pod -n "${CP4BA_NAMESPACE}" -l "${label}" --ignore-not-found=true 2>/dev/null 1>/dev/null
+#   done
+# }
 
 # ---------------------------------------------------------------------------
 createTemporaryFolder() {
@@ -826,8 +826,6 @@ configureZenCertificate() {
     if [[ $? -eq 1 ]]; then
       # update patched script 'create_route.sh' (do not restart the pod)
       workaroundZenOperator "${_ns}"
-    else
-      forceOperators "${_ns}"
     fi
   fi
 
