@@ -629,12 +629,12 @@ waitForProgressComplete() {
       echo -e -n "              \033[0K\r"
     else
       if [[ "${_STATUS}" = "Completed" && ${_PROGRESS} = "100%" ]]; then
-        log_info "${_CLR_GREEN}Zen service progress completed '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}'${_CLR_NC}"
+        log_info "${_CLR_GREEN}Zen service progress completed '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}'                                   ${_CLR_NC}"
         break
       else
         _ENTRY=0
 
-        message="${_CLR_GREEN}Zen service progress '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}' [${_PROGRESS_MESSAGE}]${_CLR_NC}\033[0K\r"
+        message="${_CLR_GREEN}Zen service reconciliation '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}' [${_PROGRESS_MESSAGE}]${_CLR_NC}\033[0K\r"
         log_entry="[${timestamp}] [INFO] ${message}"
 
         echo -e -n "${log_entry}"
@@ -655,14 +655,19 @@ verifyOperatorScriptForWorkaround() {
 
   _ns=$1
 
-  _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
+  _ZEN_CURR_VER=$(oc get zenservice -n ${_namespace} ${_TARGET_ZEN_SERVICE_NAME} -o jsonpath='{.status.currentVersion}' | sed 's/"//g')
 
-  oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-test.sh 2>/dev/null 1>/dev/null
-  _WRONG_LINE=$(cat ${_TMP_CERT_FOLDER}/create_route-test.sh | grep 'ROUTE_NAME=${NAMESPACE}-cpd')
-  if [[ ! -z "${_WRONG_LINE}" ]]; then
-    log_warning "Ansible operator script contains bugs: ${_WRONG_LINE}"
-    log_info "Ansible operator script patched with correct route name 'ROUTE_NAME=cpd' and other corrections."
-    return 1
+  if [[ ! -z "${_ZEN_CURR_VER}" ]]; then
+    _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
+
+    log_info "Verify source code for /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh"
+    oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-test.sh 2>/dev/null 1>/dev/null
+    _WRONG_LINE=$(cat ${_TMP_CERT_FOLDER}/create_route-test.sh | grep 'ROUTE_NAME=${NAMESPACE}-cpd')
+    if [[ ! -z "${_WRONG_LINE}" ]]; then
+      log_warning "Ansible operator script version '${_ZEN_CURR_VER}' contains bugs: ${_WRONG_LINE}"
+      log_info "Ansible operator script patched with correct route name 'ROUTE_NAME=cpd' and other corrections."
+      return 1
+    fi
   fi
   return 0
 }
@@ -670,28 +675,34 @@ verifyOperatorScriptForWorkaround() {
 # ---------------------------------------------------------------------------
 workaroundZenOperator() {
 
-  log_warning "Use workaround for Zen operator (https://www.ibm.com/support/pages/node/7302667)"
-  _ns=$1
+  _ZEN_CURR_VER=$(oc get zenservice -n ${_namespace} ${_TARGET_ZEN_SERVICE_NAME} -o jsonpath='{.status.currentVersion}' | sed 's/"//g')
 
-  _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
+  if [[ ! -z "${_ZEN_CURR_VER}" ]]; then
 
-  oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-old.sh 2>/dev/null 1>/dev/null
-  cat ${_TMP_CERT_FOLDER}/create_route-old.sh | sed 's/ROUTE_NAME=${NAMESPACE}-cpd/ROUTE_NAME=cpd/g' > ${_TMP_CERT_FOLDER}/create_route-1.sh
+    log_warning "Use workaround for Zen operator (https://www.ibm.com/support/pages/node/7302667)"
+    _ns=$1
 
-  cat ${_TMP_CERT_FOLDER}/create_route-1.sh | sed 's/exit 0/# exit 0/g' > ${_TMP_CERT_FOLDER}/create_route-2.sh
+    _ZENOPPOD=$(oc get pod -n ${_ns} | grep "zen-operator" | grep -v "zen-operator-cat" | awk '{print $1}')
 
-  cat ${_TMP_CERT_FOLDER}/create_route-2.sh | sed 's/oc delete pods -l component=zen-core -n $namespace/oc delete pods -l component=zen-core -n $NAMESPACE/g' > ${_TMP_CERT_FOLDER}/create_route-3.sh
+    oc cp -n ${_ns} ${_ZENOPPOD}:/opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh ${_TMP_CERT_FOLDER}/create_route-old.sh 2>/dev/null 1>/dev/null
+    cat ${_TMP_CERT_FOLDER}/create_route-old.sh | sed 's/ROUTE_NAME=${NAMESPACE}-cpd/ROUTE_NAME=cpd/g' > ${_TMP_CERT_FOLDER}/create_route-1.sh
 
-  cat ${_TMP_CERT_FOLDER}/create_route-3.sh | sed 's/waitfordeploy "zen-core" "$namespace"/waitfordeploy "zen-core" "$NAMESPACE"/g' > ${_TMP_CERT_FOLDER}/create_route-4.sh
+    cat ${_TMP_CERT_FOLDER}/create_route-1.sh | sed 's/exit 0/# exit 0/g' > ${_TMP_CERT_FOLDER}/create_route-2.sh
 
-  cat ${_TMP_CERT_FOLDER}/create_route-4.sh | sed 's/no change to route type or url prefix, skip pod restart/WORKAROUND, original code create_route.sh patched to FORCE zen-core and ibm-nginx pods to restart/g' > ${_TMP_CERT_FOLDER}/create_route.sh
+    cat ${_TMP_CERT_FOLDER}/create_route-2.sh | sed 's/oc delete pods -l component=zen-core -n $namespace/oc delete pods -l component=zen-core -n $NAMESPACE/g' > ${_TMP_CERT_FOLDER}/create_route-3.sh
 
-  oc cp -n ${_ns} ${_TMP_CERT_FOLDER}/create_route.sh ${_ZENOPPOD}:/opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
+    cat ${_TMP_CERT_FOLDER}/create_route-3.sh | sed 's/waitfordeploy "zen-core" "$namespace"/waitfordeploy "zen-core" "$NAMESPACE"/g' > ${_TMP_CERT_FOLDER}/create_route-4.sh
 
-  oc rsh -n ${_ns} ${_ZENOPPOD} chmod +x /opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
+    cat ${_TMP_CERT_FOLDER}/create_route-4.sh | sed 's/no change to route type or url prefix, skip pod restart/WORKAROUND, original code create_route.sh patched to FORCE zen-core and ibm-nginx pods to restart/g' > ${_TMP_CERT_FOLDER}/create_route.sh
 
-  # oc rsh -n ${_ns} ${_ZENOPPOD} /opt/ansible/6.10.8/roles/0030-gateway/files/create_route.sh ${_ns} yes cpd true
+    oc cp -n ${_ns} ${_TMP_CERT_FOLDER}/create_route.sh ${_ZENOPPOD}:/opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
 
+    oc rsh -n ${_ns} ${_ZENOPPOD} chmod +x /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
+
+    # oc rsh -n ${_ns} ${_ZENOPPOD} /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh ${_ns} yes cpd true
+  else
+    log_warning "Cannot get version of '${_TARGET_ZEN_SERVICE_NAME}', skip patching operations"
+  fi
 }
 
 # ---------------------------------------------------------------------------
