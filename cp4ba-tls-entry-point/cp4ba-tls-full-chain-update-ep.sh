@@ -780,7 +780,7 @@ showActualZenConfiguration() {
   log_info "  Host: ${_CLR_YELLOW}${routeHost}${_CLR_GREEN}"
   log_info "  Secret: ${_CLR_YELLOW}${routeSecret}${_CLR_GREEN}"
   log_info "  Reencrypt: ${_CLR_YELLOW}${routeReencrypt}${_CLR_GREEN}"
-  log_info "  Use embedded cert [CA=${_CLR_YELLOW}${useCAEmbeddedInCR}, Cert=${_CLR_YELLOW}${useCertEmbeddedInCR}, Key=${_CLR_YELLOW}${useKeyEmbeddedInCR}${_CLR_GREEN}]"
+  log_info "  Use embedded cert [CA=${_CLR_YELLOW}${useCAEmbeddedInCR}${_CLR_GREEN}, Cert=${_CLR_YELLOW}${useCertEmbeddedInCR}${_CLR_GREEN}, Key=${_CLR_YELLOW}${useKeyEmbeddedInCR}${_CLR_GREEN}]"
 }
 
 # ---------------------------------------------------------------------------
