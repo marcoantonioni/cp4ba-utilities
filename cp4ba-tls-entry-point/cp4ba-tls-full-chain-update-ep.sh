@@ -605,13 +605,18 @@ waitForProgressComplete() {
   local _namespace=$1
 
   log_info "Waiting for Zen service update completion"
-
+  _MESSAGE=""
   _ENTRY=1
+    _MESSAGE=$(echo "${_ZEN_STATUS}" | jq .zenMessage | sed 's/"//g')
   while true 
   do
-
     timestamp=$(date '+%Y-%m-%dT%H:%M:%S%z')
-    _PROGRESS=$(oc get zenservice -n ${_namespace} ${_TARGET_ZEN_SERVICE_NAME} -o jsonpath='{.status.progress}')
+
+    _ZEN_STATUS=$(oc get zenservice -n ${_namespace} ${_TARGET_ZEN_SERVICE_NAME} -o jsonpath='{.status}')
+    _PROGRESS=$(echo "${_ZEN_STATUS}" | jq .progress | sed 's/"//g')
+    _STATUS=$(echo "${_ZEN_STATUS}" | jq .zenStatus | sed 's/"//g')
+    _MESSAGE=$(echo "${_ZEN_STATUS}" | jq .zenMessage | sed 's/"//g')
+    _PROGRESS_MESSAGE=$(echo "${_ZEN_STATUS}" | jq .progressMessage | sed 's/"//g')
 
     if [[ ${_PROGRESS} = "100%" ]] && [[ $_ENTRY -eq 1 ]]; then
       _PROGRESS="0%"
@@ -623,13 +628,13 @@ waitForProgressComplete() {
       sleep 5
       echo -e -n "              \033[0K\r"
     else
-      if [[ ${_PROGRESS} = "100%" ]]; then
+      if [[ "${_STATUS}" = "Completed" && ${_PROGRESS} = "100%" ]]; then
         log_info "${_CLR_GREEN}Zen service progress completed '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}'${_CLR_NC}"
         break
       else
         _ENTRY=0
 
-        message="${_CLR_GREEN}Zen service progress '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}' ${_CLR_NC}\033[0K\r"
+        message="${_CLR_GREEN}Zen service progress '${_CLR_YELLOW}${_PROGRESS}${_CLR_GREEN}' [${_PROGRESS_MESSAGE}]${_CLR_NC}\033[0K\r"
         log_entry="[${timestamp}] [INFO] ${message}"
 
         echo -e -n "${log_entry}"
@@ -639,6 +644,10 @@ waitForProgressComplete() {
     fi
 
   done
+  if [[ ! -z "${_MESSAGE}" ]]; then
+    log_info "Zen service final reconciliation message: ${_CLR_YELLOW}${_MESSAGE}${_CLR_GREEN}"
+  fi
+
 }
 
 # ---------------------------------------------------------------------------
@@ -761,7 +770,7 @@ showActualZenConfiguration() {
   log_info "$_phase Zen configuration"
 
   _SPEC=$(oc get zenservices.zen.cpd.ibm.com ${_TARGET_ZEN_SERVICE_NAME} -n "${_namespace}" -o json | jq .spec)
-  lastPatched=$(echo "${_SPEC}" | jq .lastForcedPatchTime | sed 's/"//g')
+  lastPatched=$(echo "${_SPEC}" | jq .lastForcedPatchTime | sed 's/"//g' | sed 's/null//g')
   if [[ ! -z "${lastPatched}" ]]; then
     log_info "  Last time patched: ${_CLR_YELLOW}${lastPatched}${_CLR_GREEN}"
   fi
