@@ -699,7 +699,6 @@ workaroundZenOperator() {
 
     oc rsh -n ${_ns} ${_ZENOPPOD} chmod +x /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh 2>/dev/null 1>/dev/null
 
-    # oc rsh -n ${_ns} ${_ZENOPPOD} /opt/ansible/${_ZEN_CURR_VER}/roles/0030-gateway/files/create_route.sh ${_ns} yes cpd true
   else
     log_warning "Cannot get version of '${_TARGET_ZEN_SERVICE_NAME}', skip patching operations"
   fi
